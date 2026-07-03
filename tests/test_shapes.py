@@ -64,4 +64,25 @@ assert out_d.shape == (2, 8, 256)
 assert len(s) == 4
 assert len(c) == 4
 
+# 5. Verify Gradient Flow
+x_grad = torch.randn(2, 10, 256, requires_grad=True)
+layer_grad = EncoderLayer(256, 8)
+out_grad, _ = layer_grad(x_grad)
+loss = out_grad.mean()
+loss.backward()
+assert x_grad.grad is not None
+assert torch.isnan(x_grad.grad).sum() == 0
+print("PASS: Gradient Flow")
+
+# 6. Verify Variable Sequence Lengths
+src_short = torch.randint(0, 8000, (2, 3))
+out_short, _ = encoder(src_short)
+assert out_short.shape == (2, 3, 256)
+print("PASS: Short Sequence")
+
+src_long = torch.randint(0, 8000, (2, 100))
+out_long, _ = encoder(src_long)
+assert out_long.shape == (2, 100, 256)
+print("PASS: Long Sequence")
+
 print("PASS: Integration")
