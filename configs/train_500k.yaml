@@ -1,0 +1,25 @@
+# Transformer Model Hyperparameters for 500k experiment
+vocab_size: 8000
+d_model: 256
+num_layers: 4
+num_heads: 8
+d_ff: 1024
+dropout: 0.1
+
+# Data Ingestion
+train_file: "data/processed/train.jsonl"
+val_file: "data/processed/val.jsonl"
+tokenizer_path: "data/tokenizer/bpe_tokenizer.json"
+train_subset_size: 500000
+
+# Optimization & Training
+batch_size: 32
+learning_rate: 0.0003
+weight_decay: 0.01
+epochs: 5
+gradient_clip: 1.0
+
+# Hardware & Paths
+device: "cuda"
+checkpoint_dir: "experiments/exp_500k"
+metrics_filepath: "experiments/exp_500k/metrics.root"

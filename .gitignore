@@ -62,3 +62,6 @@ Thumbs.db
 
 # ROOT
 *.root
+
+# Deployment
+deployment/*

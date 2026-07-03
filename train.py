@@ -32,7 +32,8 @@ def main():
     print("=" * 60)
     
     # 1. Load configuration
-    config = load_config()
+    config_path = sys.argv[1] if len(sys.argv) > 1 else "configs/train_config.yaml"
+    config = load_config(config_path)
     print("\n1. Loaded configuration:")
     for k, v in config.items():
         print(f"   {k}: {v}")
@@ -119,6 +120,8 @@ def main():
     # Set custom metrics path if configured
     if "metrics_filepath" in config:
         import ROOT
+        # Ensure parent directories exist
+        Path(config["metrics_filepath"]).parent.mkdir(parents=True, exist_ok=True)
         # Recreate metrics file at start
         trainer.logger.file.Close()
         trainer.logger.file = ROOT.TFile(config["metrics_filepath"], "RECREATE")
