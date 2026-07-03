@@ -287,5 +287,5 @@ if __name__ == "__main__":
     print(f"   Shuffle ratios: {batch['shuffle_ratio']}")
     
     print("\n" + "=" * 70)
-    print("✅ DATASET VERIFICATION COMPLETE")
+    print("DATASET VERIFICATION COMPLETE")
     print("=" * 70)
