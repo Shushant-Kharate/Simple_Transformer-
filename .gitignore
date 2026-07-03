@@ -1,0 +1,64 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual environments
+venv/
+ENV/
+env/
+.venv
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Data - Large Files
+data/raw/*
+!data/raw/.gitkeep
+data/raw/wikitext-103/*.raw.txt
+
+data/processed/*.jsonl
+
+# Model checkpoints
+checkpoints/*
+!checkpoints/.gitkeep
+
+# Logs and metrics
+logs/*.root
+!logs/.gitkeep
+
+# Experiments
+experiments/*
+!experiments/.gitkeep
+
+# Outputs
+outputs/*
+!outputs/.gitkeep
+
+# OS
+.DS_Store
+Thumbs.db
+
+# ROOT
+*.root
