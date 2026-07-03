@@ -52,12 +52,13 @@ def test_overfit():
         optimizer.zero_grad()
         
         # Forward pass
-        logits, _, _, _ = model(
+        out_dict = model(
             src,
             dec_input,
             src_mask,
             tgt_mask
         )
+        logits = out_dict["logits"]
         
         # Shape transformations for Loss function
         # logits: (B, T-1, vocab_size) -> (B*(T-1), vocab_size)

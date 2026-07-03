@@ -54,8 +54,8 @@ class Seq2SeqTransformer(nn.Module):
             max_len=max_len
         )
         
-        # Generator maps the decoder output to vocabulary logits
-        self.generator = nn.Linear(d_model, vocab_size)
+        # Output projection maps the decoder output to vocabulary logits
+        self.output_projection = nn.Linear(d_model, vocab_size)
         
     def forward(
         self,
@@ -63,7 +63,7 @@ class Seq2SeqTransformer(nn.Module):
         tgt: torch.Tensor,
         src_mask: torch.Tensor = None,
         tgt_mask: torch.Tensor = None
-    ) -> tuple:
+    ) -> dict:
         """
         Forward pass.
         
@@ -74,17 +74,17 @@ class Seq2SeqTransformer(nn.Module):
             tgt_mask: Combined padding/causal mask for target sequence (B, 1, T, T)
             
         Returns:
-            Tuple of:
-            - Logits of shape (B, T, vocab_size)
-            - Encoder self-attention weights list
-            - Decoder self-attention weights list
-            - Decoder cross-attention weights list
+            Dict containing:
+            - logits: Logits of shape (B, T, vocab_size)
+            - encoder_attention: List of encoder self-attention weights
+            - decoder_self_attention: List of decoder self-attention weights
+            - decoder_cross_attention: List of decoder cross-attention weights
         """
         # 1. Encoder forward pass
-        enc_output, enc_attn = self.encoder(src, src_mask)
+        enc_output, encoder_attention = self.encoder(src, src_mask)
         
         # 2. Decoder forward pass
-        dec_output, dec_self_attn, dec_cross_attn = self.decoder(
+        dec_output, decoder_self_attention, decoder_cross_attention = self.decoder(
             tgt,
             enc_output,
             tgt_mask,
@@ -92,39 +92,77 @@ class Seq2SeqTransformer(nn.Module):
         )
         
         # 3. Project to vocabulary logits
-        logits = self.generator(dec_output)
+        logits = self.output_projection(dec_output)
         
-        return logits, enc_attn, dec_self_attn, dec_cross_attn
+        return {
+            "logits": logits,
+            "encoder_attention": encoder_attention,
+            "decoder_self_attention": decoder_self_attention,
+            "decoder_cross_attention": decoder_cross_attention,
+        }
 
 
 if __name__ == "__main__":
-    # Simple verification script
+    # Verification script
     print("=" * 60)
     print("TRANSFORMER ASSEMBLY VERIFICATION")
     print("=" * 60)
     
-    src = torch.randint(0, 8000, (2, 10))
-    tgt = torch.randint(0, 8000, (2, 8))
+    src = torch.randint(
+        0,
+        8000,
+        (2, 10)
+    )
+    
+    tgt = torch.randint(
+        0,
+        8000,
+        (2, 8)
+    )
     
     model = Seq2SeqTransformer(
         vocab_size=8000,
         d_model=256,
         num_layers=4,
-        num_heads=8
+        num_heads=8,
     )
     
-    logits, enc_attn, dec_self_attn, dec_cross_attn = model(src, tgt)
+    out = model(
+        src,
+        tgt
+    )
     
-    print(f"Logits shape: {logits.shape}")
-    print(f"Encoder attention layers: {len(enc_attn)}")
-    print(f"Decoder self-attention layers: {len(dec_self_attn)}")
-    print(f"Decoder cross-attention layers: {len(dec_cross_attn)}")
+    print(out["logits"].shape)
+    print(len(out["encoder_attention"]))
+    print(len(out["decoder_self_attention"]))
+    print(len(out["decoder_cross_attention"]))
     
-    assert logits.shape == (2, 8, 8000)
-    assert len(enc_attn) == 4
-    assert len(dec_self_attn) == 4
-    assert len(dec_cross_attn) == 4
-    print("Transformer shape assertions passed!")
+    assert out["logits"].shape == (
+        2,
+        8,
+        8000
+    )
+    
+    assert len(
+        out["encoder_attention"]
+    ) == 4
+    
+    assert len(
+        out["decoder_self_attention"]
+    ) == 4
+    
+    assert len(
+        out["decoder_cross_attention"]
+    ) == 4
+    
+    total = sum(
+        p.numel()
+        for p in model.parameters()
+    )
+    
+    print(
+        f"Parameters: {total:,}"
+    )
     
     print("\n" + "=" * 60)
     print("TRANSFORMER ASSEMBLY VERIFICATION COMPLETE")
