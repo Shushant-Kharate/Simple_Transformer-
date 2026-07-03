@@ -1,3 +1,4 @@
+import math
 import torch
 from tokenizers import Tokenizer
 
@@ -6,112 +7,289 @@ from src.model.masks import (
     create_decoder_mask,
 )
 
+
+def _violates_no_repeat_ngram(
+    generated_ids,
+    candidate_token,
+    ngram_size,
+):
+    """
+    Returns True if adding candidate_token would create
+    an n-gram that already exists.
+    """
+    if ngram_size <= 0:
+        return False
+
+    if len(generated_ids) < ngram_size - 1:
+        return False
+
+    prefix = (
+        generated_ids[-(ngram_size - 1):]
+        if ngram_size > 1
+        else []
+    )
+
+    new_ngram = tuple(prefix + [candidate_token])
+
+    for i in range(
+        len(generated_ids) - ngram_size + 1
+    ):
+        existing_ngram = tuple(
+            generated_ids[i:i + ngram_size]
+        )
+
+        if existing_ngram == new_ngram:
+            return True
+
+    return False
+
+
 def greedy_decode(
     model: torch.nn.Module,
     src: torch.Tensor,
     tokenizer: Tokenizer,
     max_len: int = 50,
-    device: str = "cpu"
-) -> torch.Tensor:
+    device: str = "cpu",
+    min_len: int = None,
+    min_len_ratio: float = 0.6,
+    no_repeat_ngram_size: int = 3,
+):
     """
-    Generate output sequence using greedy decoding.
-    
-    Args:
-        model: Seq2SeqTransformer model
-        src: Source sequence tensor of shape (1, S) or (S,)
-        tokenizer: Tokenizer object
-        max_len: Maximum length of the generated sequence
-        device: Device to run the model on
-        
-    Returns:
-        One-dimensional tensor containing generated token IDs
+    Improved greedy decoding for sentence reconstruction.
+
+    Features:
+    ----------
+    1. Minimum-length constraint
+    2. No-repeat n-gram blocking
+    3. Single encoder pass
     """
+
     model.eval()
-    
-    # Ensure src has batch dimension (1, S)
+
     if src.dim() == 1:
         src = src.unsqueeze(0)
+
     src = src.to(device)
-    
+
+    pad_id = tokenizer.token_to_id("<PAD>")
+    sos_id = tokenizer.token_to_id("<SOS>")
+    eos_id = tokenizer.token_to_id("<EOS>")
+
     with torch.no_grad():
-        pad_id = tokenizer.token_to_id("<PAD>")
-        src_mask = create_padding_mask(src, pad_id).to(device)
-        
-        # 1. Encode once
-        encoder_output, _ = model.encoder(src, src_mask)
-        
-        # 2. Initialize target sequence with <SOS>
-        sos_id = tokenizer.token_to_id("<SOS>")
-        eos_id = tokenizer.token_to_id("<EOS>")
-        
-        generated = torch.tensor([[sos_id]], device=device, dtype=torch.long)
-        
-        # 3. Autoregressive decoding loop
-        for _ in range(max_len):
-            tgt_mask = create_decoder_mask(generated, pad_id).to(device)
-            
-            # Run decoder
-            decoder_output, _, _ = model.decoder(
+
+        # ----------------------------------------
+        # Source mask
+        # ----------------------------------------
+        src_mask = create_padding_mask(
+            src,
+            pad_id,
+        ).to(device)
+
+        # ----------------------------------------
+        # Derive minimum length
+        # ----------------------------------------
+        if min_len is None:
+            src_len = int(
+                (src[0] != pad_id)
+                .sum()
+                .item()
+            )
+
+            # remove SOS/EOS
+            src_words = max(src_len - 2, 1)
+
+            min_len = max(
+                1,
+                math.ceil(
+                    src_words * min_len_ratio
+                ),
+            )
+
+        # ----------------------------------------
+        # Encode once
+        # ----------------------------------------
+        encoder_output = model.encoder(
+            src,
+            src_mask,
+        )
+
+        # Some implementations return:
+        # encoder_output, attention_weights
+        if isinstance(encoder_output, tuple):
+            encoder_output = encoder_output[0]
+
+        # ----------------------------------------
+        # Start generation
+        # ----------------------------------------
+        generated = torch.tensor(
+            [[sos_id]],
+            dtype=torch.long,
+            device=device,
+        )
+
+        # ----------------------------------------
+        # Autoregressive loop
+        # ----------------------------------------
+        for step in range(max_len):
+
+            tgt_mask = create_decoder_mask(
+                generated,
+                pad_id,
+            ).to(device)
+
+            decoder_output = model.decoder(
                 generated,
                 encoder_output,
                 tgt_mask,
-                src_mask
+                src_mask,
             )
-            
-            # Project to vocabulary logits
-            logits = model.output_projection(decoder_output)
-            
-            # Select argmax for the last token position
-            next_token = torch.argmax(logits[:, -1, :], dim=-1)
-            
-            # Append next token
+
+            if isinstance(
+                decoder_output,
+                tuple,
+            ):
+                decoder_output = decoder_output[0]
+
+            # ----------------------------------------
+            # Projection to vocabulary
+            # ----------------------------------------
+            if hasattr(
+                model,
+                "output_projection",
+            ):
+                logits = model.output_projection(
+                    decoder_output
+                )[:, -1, :]
+
+            elif hasattr(model, "generator"):
+                logits = model.generator(
+                    decoder_output
+                )[:, -1, :]
+
+            else:
+                raise AttributeError(
+                    "Model does not have "
+                    "'output_projection' "
+                    "or 'generator'."
+                )
+
+            # ----------------------------------------
+            # Prevent early EOS
+            # ----------------------------------------
+            if step < min_len:
+                logits[:, eos_id] = float("-inf")
+
+            # ----------------------------------------
+            # No-repeat n-gram blocking
+            # ----------------------------------------
+            if no_repeat_ngram_size > 0:
+
+                current_ids = (
+                    generated[0]
+                    .tolist()
+                )
+
+                top_k = min(
+                    20,
+                    logits.size(-1),
+                )
+
+                candidates = torch.topk(
+                    logits,
+                    top_k,
+                    dim=-1,
+                ).indices[0].tolist()
+
+                next_token = None
+
+                for token_id in candidates:
+                    if not _violates_no_repeat_ngram(
+                        current_ids,
+                        token_id,
+                        no_repeat_ngram_size,
+                    ):
+                        next_token = token_id
+                        break
+
+                if next_token is None:
+                    next_token = torch.argmax(
+                        logits,
+                        dim=-1,
+                    ).item()
+
+            else:
+                next_token = torch.argmax(
+                    logits,
+                    dim=-1,
+                ).item()
+
+            # ----------------------------------------
+            # Append token
+            # ----------------------------------------
+            next_token = torch.tensor(
+                [[next_token]],
+                device=device,
+            )
+
             generated = torch.cat(
-                [generated, next_token.unsqueeze(1)],
-                dim=1
+                [
+                    generated,
+                    next_token,
+                ],
+                dim=1,
             )
-            
-            # Stop if <EOS> is generated
+
+            # ----------------------------------------
+            # Stop at EOS
+            # ----------------------------------------
             if next_token.item() == eos_id:
                 break
-                
+
     return generated.squeeze(0)
 
 
 def decode_to_text(
-    token_ids: torch.Tensor,
-    tokenizer: Tokenizer
-) -> str:
+    token_ids,
+    tokenizer: Tokenizer,
+):
     """
-    Convert a sequence of token IDs back to a text string, removing special tokens.
-    
-    Args:
-        token_ids: Tensor or list of token IDs
-        tokenizer: Tokenizer object
-        
-    Returns:
-        Clean decoded text string
+    Convert token ids into clean text.
     """
-    if isinstance(token_ids, torch.Tensor):
-        if token_ids.dim() > 1:
-            token_ids = token_ids.squeeze()
-        if token_ids.dim() == 0:
-            token_ids = [token_ids.item()]
-        else:
-            token_ids = token_ids.tolist()
-            
-    # Flatten nested lists if present
-    if isinstance(token_ids, list) and len(token_ids) > 0 and isinstance(token_ids[0], list):
-        token_ids = [item for sublist in token_ids for item in sublist]
-        
+
+    if isinstance(
+        token_ids,
+        torch.Tensor,
+    ):
+        token_ids = (
+            token_ids
+            .detach()
+            .cpu()
+            .view(-1)
+            .tolist()
+        )
+
     sos_id = tokenizer.token_to_id("<SOS>")
     eos_id = tokenizer.token_to_id("<EOS>")
     pad_id = tokenizer.token_to_id("<PAD>")
-    
-    # Filter out special tokens
-    filtered_ids = [tid for tid in token_ids if tid not in (sos_id, eos_id, pad_id)]
-    
-    # Decode to text
-    return tokenizer.decode(filtered_ids)
+
+    filtered_ids = [
+        t
+        for t in token_ids
+        if t not in (
+            sos_id,
+            eos_id,
+            pad_id,
+        )
+    ]
+
+    text = tokenizer.decode(
+        filtered_ids,
+        skip_special_tokens=True,
+    )
+
+    text = " ".join(text.split())
+
+    return text.strip()
 
 
 if __name__ == "__main__":
